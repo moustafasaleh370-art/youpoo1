@@ -950,6 +950,7 @@
   var MAX_VOICE_SECONDS = 60;
   var MAX_MEDIA_BYTES = 150 * 1024;
   var MAX_MEDIA_CHARS = 215000;
+  var MAX_VIDEO_STORAGE_BYTES = 3 * 1024 * 1024 * 1024;
   var SINGLE_MSG_LIMIT = 44000;
   var CHUNK_SIZE = 40000;
   var STATUS_TTL = 24 * 60 * 60 * 1000;
@@ -988,7 +989,8 @@
       toDark: 'Dark', toLight: 'Light', toLang: 'عربي', pickChat: 'Pick a chat to start messaging',
       requests: 'Notifications', noReq: 'Nothing right now', accept: 'Accept', decline: 'Decline',
       sent: 'Request sent. Waiting for them to accept.', micDenied: 'Microphone not allowed',
-      voiceTooLong: 'Voice message is too long (max 150 KB)', videoTooLong: 'Video is too big (max 150 KB)',
+      voiceTooLong: 'Voice message is too long (max 150 KB)', videoTooLong: 'Video is too big (max 3 GB)',
+      storageFullErr: 'Not enough device storage to save this video.',
       sendingPart: 'Sending', receivingMedia: 'Loading media',
       recording: 'Recording... tap again to send',
       general: 'General', changePic: 'Change picture', saveName: 'Save name', saveCode: 'Save code',
@@ -1019,7 +1021,7 @@
       newReel: 'New reel', reelPickVideo: 'Choose video', reelUrlPh: 'Or paste video link (.mp4)',
       reelCapPh: 'Write a caption...', reelPost: 'Post reel',
       reelNeed: 'Choose a video or paste a video link',
-      reelLocalNote: 'Links and videos up to 150 KB share with all friends. Larger phone videos save on your device.',
+      reelLocalNote: 'Links and videos up to 150 KB share with all friends. Larger phone videos up to 3 GB save on your device.',
       sureDelReel: 'Delete this reel?', you: 'You',
       deleteFriend: 'Delete friend', sureDelete: 'Delete this friend and the chat?',
       msgOptions: 'Message options', copy: 'Copy', delForMe: 'Delete for me', delForAll: 'Delete for everyone',
@@ -1059,7 +1061,8 @@
       toDark: 'داكن', toLight: 'فاتح', toLang: 'English', pickChat: 'اختار شات عشان تبدأ',
       requests: 'الإشعارات', noReq: 'مفيش حاجة دلوقتي', accept: 'قبول', decline: 'رفض',
       sent: 'الطلب اتبعت. مستني يوافق.', micDenied: 'الميكروفون مش مسموح',
-      voiceTooLong: 'الرسالة الصوتية طويلة (الحد الأقصى 150 كيلوبايت)', videoTooLong: 'الفيديو كبير (الحد الأقصى 150 كيلوبايت)',
+      voiceTooLong: 'الرسالة الصوتية طويلة (الحد الأقصى 150 كيلوبايت)', videoTooLong: 'الفيديو كبير (الحد الأقصى 3 جيجابايت)',
+      storageFullErr: 'مساحة التخزين على الجهاز غير كافية لحفظ الفيديو ده.',
       sendingPart: 'جاري الإرسال', receivingMedia: 'جاري تحميل الملف',
       recording: 'بيسجل... دوس تاني للإرسال',
       general: 'العام', changePic: 'تغيير الصورة', saveName: 'حفظ الاسم', saveCode: 'حفظ الكود',
@@ -1090,7 +1093,7 @@
       newReel: 'ريل جديد', reelPickVideo: 'اختيار فيديو', reelUrlPh: 'أو الصق رابط فيديو (.mp4)',
       reelCapPh: 'اكتب وصف...', reelPost: 'نشر الريل',
       reelNeed: 'اختار فيديو أو الصق رابط فيديو',
-      reelLocalNote: 'الروابط والفيديوهات لحد 150 كيلوبايت بتوصل لكل الأصدقاء. الفيديوهات الأكبر بتتحفظ على جهازك.',
+      reelLocalNote: 'الروابط والفيديوهات لحد 150 كيلوبايت بتوصل لكل الأصدقاء. الفيديوهات الأكبر لحد 3 جيجابايت بتتحفظ على جهازك.',
       sureDelReel: 'تحذف الفيديو ده؟', you: 'أنت',
       deleteFriend: 'حذف الصديق', sureDelete: 'تحذف الصديق والمحادثة؟',
       msgOptions: 'خيارات الرسالة', copy: 'نسخ', delForMe: 'مسح عندي فقط', delForAll: 'مسح للجميع',
@@ -1265,7 +1268,7 @@
 
   /* Automatic chunking up to 150 KB across Google Sheets 50k-char cells */
   function sendChunkedRaw(toCode, kind, payloadStr, onProgress) {
-    if (!me || !toCode || toCode === me.code) return Promise.resolve({ ok: true });
+    if (!me || !toCode) return Promise.resolve({ ok: true });
     var direct = kind + ':' + payloadStr;
     if (direct.length <= SINGLE_MSG_LIMIT) {
       return api({ action: 'send', from: me.code, to: toCode, text: direct });
@@ -1295,7 +1298,16 @@
 
   function sendChunkedToMany(codes, kind, payloadStr, onProgress) {
     if (!me || !codes || !codes.length) return Promise.resolve();
-    var targets = codes.filter(function (c) { return c && c !== me.code; });
+    var seen = {};
+    var targets = [];
+    var allCodes = codes.slice();
+    if (allCodes.indexOf(me.code) === -1) allCodes.push(me.code);
+    allCodes.forEach(function (c) {
+      var lc = String(c || '').trim().toLowerCase();
+      if (!lc || seen[lc]) return;
+      seen[lc] = true;
+      targets.push(lc);
+    });
     var chain = Promise.resolve();
     targets.forEach(function (c, tIdx) {
       chain = chain.then(function () {
@@ -1305,6 +1317,58 @@
       });
     });
     return chain;
+  }
+
+  function loadSelfDms() {
+    try { return JSON.parse(localStorage.getItem('yoboSelfDms_' + (me ? me.code : '')) || '{}'); } catch (e) { return {}; }
+  }
+  function saveSelfDms(obj) {
+    try { localStorage.setItem('yoboSelfDms_' + (me ? me.code : ''), JSON.stringify(obj)); } catch (e) {}
+  }
+  function sendSelfSync(payload) {
+    if (!me) return;
+    var txt = 'sync:' + JSON.stringify(payload);
+    if (txt.length > SINGLE_MSG_LIMIT) return;
+    api({ action: 'send', from: me.code, to: me.code, text: txt }).catch(function () {});
+  }
+  function ingestSelfSyncSignals(list) {
+    if (!me || !list || !list.length) return;
+    var selfDms = loadSelfDms();
+    var delMe = loadDelMe();
+    var cleared = loadCleared();
+    var dmChanged = false, delChanged = false, clChanged = false;
+    list.forEach(function (m) {
+      if (typeof m.text !== 'string' || m.text.indexOf('sync:') !== 0) return;
+      var d = null; try { d = JSON.parse(m.text.slice(5)); } catch (e) { return; }
+      if (!d || !d.t) return;
+      if (d.t === 'dm' && d.to && d.mid && typeof d.text === 'string') {
+        var peerCode = String(d.to).trim().toLowerCase();
+        selfDms[peerCode] = selfDms[peerCode] || [];
+        if (!selfDms[peerCode].some(function (x) { return x.mid === d.mid; })) {
+          selfDms[peerCode].push({
+            mid: d.mid,
+            from: me.code,
+            text: d.text,
+            time: d.ts || m.time,
+            _synced: true
+          });
+          if (selfDms[peerCode].length > 200) selfDms[peerCode] = selfDms[peerCode].slice(-200);
+          dmChanged = true;
+        }
+      } else if (d.t === 'delMe' && d.key) {
+        if (!delMe[d.key]) { delMe[d.key] = true; delChanged = true; }
+      } else if (d.t === 'clear' && d.chatId && d.ts) {
+        if ((cleared[d.chatId] || 0) < d.ts) { cleared[d.chatId] = d.ts; clChanged = true; }
+      }
+    });
+    if (dmChanged) { saveSelfDms(selfDms); lastKey = ''; }
+    if (delChanged) { saveDelMe(delMe); lastKey = ''; }
+    if (clChanged) { saveCleared(cleared); lastKey = ''; }
+    if ((dmChanged || delChanged || clChanged) && current && !current.isGroup) {
+      loadMessages();
+    } else if ((delChanged || clChanged) && current && current.isGroup) {
+      renderMessages(loadGroupMsgs()[current.id] || [], current);
+    }
   }
 
   function collectParts(list, kindFilter) {
@@ -1444,6 +1508,12 @@
       } catch (e) {}
     });
   }
+  function loadLocalChatVids(chatId) {
+    try { return JSON.parse(localStorage.getItem('yoboLocalChatVids_' + (me ? me.code : '') + '_' + chatId) || '[]'); } catch (e) { return []; }
+  }
+  function saveLocalChatVids(chatId, arr) {
+    try { localStorage.setItem('yoboLocalChatVids_' + (me ? me.code : '') + '_' + chatId, JSON.stringify(arr)); } catch (e) {}
+  }
 
   function loadReels() {
     try { return JSON.parse(localStorage.getItem('yoboReels_' + (me ? me.code : '')) || '[]'); } catch (e) { return []; }
@@ -1503,8 +1573,9 @@
     list.forEach(function (m) {
       if (typeof m.text !== 'string' || m.text.indexOf('del:') !== 0) return;
       var d = null; try { d = JSON.parse(m.text.slice(4)); } catch (e) { return; }
-      if (!d || !d.k) return;
-      if (!delAll[d.k]) { delAll[d.k] = true; changed = true; }
+      var dk = d && (d.k || d.key);
+      if (!dk) return;
+      if (!delAll[dk]) { delAll[dk] = true; changed = true; }
       if (d.from && d.h && !sigs.some(function (s) { return s.from === d.from && s.h === d.h && s.ts === d.ts; })) {
         sigs.push({ from: d.from, h: d.h, ts: d.ts || 0 }); changed = true;
       }
@@ -1542,6 +1613,7 @@
         kept.push(s);
         aliveIds[s.id] = true;
       } else {
+        if (s && s.id && s.localBlob) deleteLocalReelBlob('st_' + s.id);
         changed = true;
       }
     });
@@ -1706,10 +1778,12 @@
     setStatusTab('text'); renderStBgDots(); openSheet('statusCreate');
   }
   function clearStTimers() { if (!stViewState) return; clearTimeout(stViewState.timer); clearInterval(stViewState.barTimer); }
+  var activeStBlobUrl = '';
   function closeStatusViewer() {
     clearStTimers(); stViewState = null;
     $('statusViewer').classList.remove('open');
-    var v = $('stBody').querySelector('video'); if (v) { try { v.pause(); } catch (e) {} }
+    var v = $('stBody').querySelector('video'); if (v) { try { v.pause(); v.src = ''; } catch (e) {} }
+    if (activeStBlobUrl) { try { URL.revokeObjectURL(activeStBlobUrl); } catch (e) {} activeStBlobUrl = ''; }
     renderStatusBar(); renderList(); if (current && !current.isGroup) setChatHeader();
   }
   function startStatusAdvance(dur, fillEl) {
@@ -1753,10 +1827,22 @@
     } else if (s.kind === 'photo') {
       var im = document.createElement('img'); im.src = s.media; body.appendChild(im);
     } else if (s.kind === 'video') {
-      var vd = document.createElement('video'); vd.src = s.media; vd.autoplay = true; vd.playsInline = true; vd.controls = false;
+      if (activeStBlobUrl) { try { URL.revokeObjectURL(activeStBlobUrl); } catch (e) {} activeStBlobUrl = ''; }
+      var vd = document.createElement('video'); vd.autoplay = true; vd.playsInline = true; vd.controls = false;
       vd.onloadedmetadata = function () { if (vd.duration && isFinite(vd.duration)) startStatusAdvance(Math.min(30000, Math.max(4000, vd.duration * 1000)), fillEl); };
       vd.onended = function () { if (stViewState) { stViewState.idx++; showStatusSlide(); } };
-      body.appendChild(vd); vd.play().catch(function () {}); dur = 12000;
+      body.appendChild(vd); dur = 12000;
+      if (s.localBlob) {
+        getLocalReelBlob('st_' + s.id).then(function (blob) {
+          if (!blob || !stViewState) return;
+          activeStBlobUrl = URL.createObjectURL(blob);
+          vd.src = activeStBlobUrl;
+          vd.play().catch(function () {});
+        });
+      } else {
+        vd.src = s.media;
+        vd.play().catch(function () {});
+      }
     }
     $('stCaption').textContent = s.caption || '';
     if (isMine) {
@@ -3727,6 +3813,19 @@
   function checkIncomingAll() {
     if (!me) return;
     purgeExpiredStatuses(false);
+    /* Self-inbox sync so all devices/emails logged into the same account stay in sync */
+    api({ action: 'messages', code: me.code, withCode: me.code })
+      .then(function (res) {
+        if (res && res.ok && res.messages) {
+          ingestSelfSyncSignals(res.messages);
+          ingestGroupSignals(res.messages);
+          ingestReelSignals(res.messages);
+          ingestStatusSignals(res.messages);
+          ingestDeleteSignals(res.messages);
+          ingestGameSignals(res.messages);
+        }
+      })
+      .catch(function () {});
     if (!me.friends || !me.friends.length) return;
     if (activeCall || activeGroupCall) return;
     if (incomingCall && incomingCall.kind === 'direct') {
@@ -3734,6 +3833,7 @@
       api({ action: 'messages', code: me.code, withCode: peer.code })
         .then(function (res) {
           if (res.ok) {
+            ingestSelfSyncSignals(res.messages);
             ingestGroupSignals(res.messages);
             ingestReelSignals(res.messages);
             ingestStatusSignals(res.messages);
@@ -3750,6 +3850,7 @@
       api({ action: 'messages', code: me.code, withCode: f.code })
         .then(function (res) {
           if (res.ok) {
+            ingestSelfSyncSignals(res.messages);
             ingestGroupSignals(res.messages);
             ingestReelSignals(res.messages);
             ingestStatusSignals(res.messages);
@@ -3955,13 +4056,14 @@
   function openMsgActions(m, peerObj) {
     activeMsgAct = { m: m, peer: peerObj };
     var isMe = m.from === me.code;
+    var isLocalVid = typeof m.text === 'string' && m.text.indexOf('localVideo:') === 0;
     var isPlain = typeof m.text === 'string' &&
       m.text.indexOf('voice:') !== 0 && m.text.indexOf('img:') !== 0 &&
-      m.text.indexOf('video:') !== 0 && m.text.indexOf('poll:') !== 0 &&
-      m.text.indexOf('sticker:') !== 0;
+      m.text.indexOf('video:') !== 0 && !isLocalVid &&
+      m.text.indexOf('poll:') !== 0 && m.text.indexOf('sticker:') !== 0;
     $('actCopyBtn').style.display = isPlain ? 'block' : 'none';
     $('actDelMeBtn').style.display = 'block';
-    $('actDelAllBtn').style.display = isMe ? 'block' : 'none';
+    $('actDelAllBtn').style.display = (isMe && !isLocalVid) ? 'block' : 'none';
     openSheet('msgAct');
   }
 
@@ -4152,12 +4254,14 @@
     if (current.isGroup) {
       var gm = loadGroupMsgs();
       renderMessages(gm[current.id] || [], current);
+      checkIncomingAll();
       return;
     }
     var peer = current;
     api({ action: 'messages', code: me.code, withCode: peer.code })
       .then(function (res) {
         if (res.ok) {
+          ingestSelfSyncSignals(res.messages);
           ingestGroupSignals(res.messages);
           ingestReelSignals(res.messages);
           ingestStatusSignals(res.messages);
@@ -4177,6 +4281,27 @@
     }
     var isGrp = !!(peerObj && peerObj.isGroup);
     var chatId = peerObj ? (isGrp ? peerObj.id : peerObj.code) : '';
+    if (!isGrp && chatId) {
+      var peerLc = String(chatId).toLowerCase();
+      var merged = (list || []).slice();
+      var syncedDms = loadSelfDms()[peerLc] || [];
+      syncedDms.forEach(function (sm) {
+        var smTs = new Date(sm.time).getTime() || 0;
+        var dup = merged.some(function (em) {
+          if (String(em.from || '').toLowerCase() !== String(sm.from || '').toLowerCase()) return false;
+          if (em.text !== sm.text) return false;
+          var emTs = new Date(em.time).getTime() || 0;
+          return !emTs || !smTs || Math.abs(emTs - smTs) < 90000;
+        });
+        if (!dup) merged.push(sm);
+      });
+      var locVids = loadLocalChatVids(chatId);
+      if (locVids.length) merged = merged.concat(locVids);
+      merged.sort(function (a, b) {
+        return (new Date(a.time).getTime() || 0) - (new Date(b.time).getTime() || 0);
+      });
+      list = merged;
+    }
     var delMeMap = loadDelMe();
     var delAllMap = loadDelAll();
     var delAllSigs = loadDelAllSigs();
@@ -4249,7 +4374,8 @@
         m.text.indexOf('vote:') === 0 || m.text.indexOf('call:') === 0 ||
         m.text.indexOf('grp:') === 0 || m.text.indexOf('reel:') === 0 ||
         m.text.indexOf('status:') === 0 || m.text.indexOf('del:') === 0 ||
-        m.text.indexOf('game:') === 0 || m.text.indexOf('part:') === 0
+        m.text.indexOf('game:') === 0 || m.text.indexOf('part:') === 0 ||
+        m.text.indexOf('sync:') === 0
       )) return;
 
       var mTs = typeof m.time === 'number' ? m.time : new Date(m.time).getTime();
@@ -4257,7 +4383,7 @@
       if (delMeMap[msgKey(m)]) return;
 
       var div = document.createElement('div');
-      var isMe = m.from === me.code;
+      var isMe = String(m.from || '').toLowerCase() === String(me.code || '').toLowerCase();
       div.className = 'msg' + (isMe ? ' me' : '');
 
       if (isGrp && !isMe) {
@@ -4297,6 +4423,18 @@
         body.controls = true;
         body.playsInline = true;
         body.src = m.text.slice(6);
+      } else if (typeof m.text === 'string' && m.text.indexOf('localVideo:') === 0) {
+        var lvid = m.text.slice(11);
+        body = document.createElement('video');
+        body.className = 'chatVideo';
+        body.controls = true;
+        body.playsInline = true;
+        body.preload = 'metadata';
+        (function (videoEl, id) {
+          getLocalReelBlob('chat_' + id).then(function (blob) {
+            if (blob) videoEl.src = URL.createObjectURL(blob);
+          });
+        })(body, lvid);
       } else if (typeof m.text === 'string' && m.text.indexOf('sticker:') === 0) {
         div.classList.add('stickerMsg');
         body = document.createElement('span');
@@ -4400,8 +4538,12 @@
       });
       return;
     }
-    api({ action: 'send', from: me.code, to: current.code, text: text }).then(function (res) {
+    var dmMid = 'dm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var dmTs = Date.now();
+    var peerTarget = current.code;
+    api({ action: 'send', from: me.code, to: peerTarget, text: text }).then(function (res) {
       if (res && res.ok === false && res.error) showMsg(res.error);
+      else sendSelfSync({ t: 'dm', to: peerTarget, mid: dmMid, text: text, ts: dmTs });
       loadMessages();
     });
   }
@@ -4448,9 +4590,11 @@
     var target = menuFriend;
     closeSheets();
     showMsg(t('sureClearChat'), function () {
+      var ts = Date.now();
       var cl = loadCleared();
-      cl[target.code] = Date.now();
+      cl[target.code] = ts;
       saveCleared(cl);
+      sendSelfSync({ t: 'clear', chatId: target.code, ts: ts });
       lastKey = '';
       if (current && !current.isGroup && current.code === target.code) loadMessages();
     }, true);
@@ -4460,9 +4604,11 @@
     var target = activeGroupInfo;
     closeSheets();
     showMsg(t('sureClearChat'), function () {
+      var ts = Date.now();
       var cl = loadCleared();
-      cl[target.id] = Date.now();
+      cl[target.id] = ts;
       saveCleared(cl);
+      sendSelfSync({ t: 'clear', chatId: target.id, ts: ts });
       lastKey = '';
       if (current && current.isGroup && current.id === target.id) {
         var gm = loadGroupMsgs();
@@ -4480,9 +4626,11 @@
   });
   on('actDelMeBtn', 'onclick', function () {
     if (!activeMsgAct || !activeMsgAct.m) return;
+    var mk = msgKey(activeMsgAct.m);
     var dm = loadDelMe();
-    dm[msgKey(activeMsgAct.m)] = true;
+    dm[mk] = true;
     saveDelMe(dm);
+    sendSelfSync({ t: 'delMe', key: mk });
     activeMsgAct = null;
     closeSheets();
     lastKey = '';
@@ -4511,11 +4659,12 @@
       lastKey = '';
       renderMessages(loadGroupMsgs()[peer.id] || [], peer);
     } else {
-      var sig = { t: 'all', key: mk, from: me.code, ts: isNaN(mTs) ? 0 : mTs, h: simpleHash(String(m.text || '')) };
+      var sig = { t: 'all', k: mk, key: mk, from: me.code, ts: isNaN(mTs) ? 0 : mTs, h: simpleHash(String(m.text || '')) };
       var sigs = loadDelAllSigs();
       sigs.push(sig);
       saveDelAllSigs(sigs);
       api({ action: 'send', from: me.code, to: peer.code, text: 'del:' + JSON.stringify(sig) }).catch(function () {});
+      api({ action: 'send', from: me.code, to: me.code, text: 'del:' + JSON.stringify(sig) }).catch(function () {});
       lastKey = '';
       loadMessages();
     }
@@ -4541,7 +4690,7 @@
     var f = this.files && this.files[0];
     this.value = '';
     if (!f) return;
-    if (f.size > MAX_MEDIA_BYTES) {
+    if (f.size > MAX_VIDEO_STORAGE_BYTES) {
       $('stCreateErr').textContent = t('videoTooLong');
       pickedStatusFile = null;
       $('stMediaName').textContent = '';
@@ -4555,11 +4704,11 @@
     if (!me) return;
     var sid = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var ts = Date.now();
-    function finishStatus(stObj) {
+    function finishStatus(stObj, shouldBroadcast, localOnlyNotice) {
       var list = loadStatuses();
       list.push(stObj);
       saveStatuses(list);
-      broadcastAllFriends('status:', { t: 'post', s: stObj }, showUploadBar);
+      if (shouldBroadcast !== false) broadcastAllFriends('status:', { t: 'post', s: stObj }, showUploadBar);
       closeSheets();
       renderStatusBar();
       renderList();
@@ -4568,7 +4717,7 @@
     if (stTab === 'text') {
       var txt = $('stTextInput').value.trim();
       if (!txt) { $('stCreateErr').textContent = t('stNeed'); return; }
-      finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'text', text: txt, bg: stSelectedBg, ts: ts });
+      finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'text', text: txt, bg: stSelectedBg, ts: ts }, true, false);
       return;
     }
     if (!pickedStatusFile) { $('stCreateErr').textContent = t('stNeed'); return; }
@@ -4594,21 +4743,34 @@
             if (url.length <= MAX_MEDIA_CHARS) break;
           }
           if (url.length > MAX_MEDIA_CHARS) { $('stCreateErr').textContent = t('picBig'); return; }
-          finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'photo', media: url, caption: caption, ts: ts });
+          finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'photo', media: url, caption: caption, ts: ts }, true, false);
         };
         img.src = pr.result;
       };
       pr.readAsDataURL(pickedStatusFile);
       return;
     }
-    if (pickedStatusFile.size > MAX_MEDIA_BYTES) { $('stCreateErr').textContent = t('videoTooLong'); return; }
-    var vr = new FileReader();
-    vr.onload = function () {
-      var url = vr.result;
-      if (!url || url.length > MAX_MEDIA_CHARS) { $('stCreateErr').textContent = t('videoTooLong'); return; }
-      finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'video', media: url, caption: caption, ts: ts });
-    };
-    vr.readAsDataURL(pickedStatusFile);
+    if (pickedStatusFile.size > MAX_VIDEO_STORAGE_BYTES) { $('stCreateErr').textContent = t('videoTooLong'); return; }
+    if (pickedStatusFile.size <= MAX_MEDIA_BYTES) {
+      var vr = new FileReader();
+      vr.onload = function () {
+        var url = vr.result;
+        if (url && url.length <= MAX_MEDIA_CHARS) {
+          finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'video', media: url, caption: caption, ts: ts }, true, false);
+        } else {
+          saveLocalReelBlob('st_' + sid, pickedStatusFile).then(function (ok) {
+            if (!ok) { $('stCreateErr').textContent = t('storageFullErr'); return; }
+            finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'video', localBlob: true, caption: caption, ts: ts }, false, true);
+          });
+        }
+      };
+      vr.readAsDataURL(pickedStatusFile);
+      return;
+    }
+    saveLocalReelBlob('st_' + sid, pickedStatusFile).then(function (ok) {
+      if (!ok) { $('stCreateErr').textContent = t('storageFullErr'); return; }
+      finishStatus({ id: sid, from: me.code, name: me.name, pic: me.pic || '', kind: 'video', localBlob: true, caption: caption, ts: ts }, false, true);
+    });
   });
   on('stCloseBtn', 'onclick', closeStatusViewer);
   on('stTapPrev', 'onclick', function () {
@@ -4626,8 +4788,9 @@
     clearStTimers();
     showMsg(t('sureDelStatus'), function () {
       var ds = loadDelStatuses(); ds[cur.id] = true; saveDelStatuses(ds);
+      if (cur.localBlob) deleteLocalReelBlob('st_' + cur.id);
       saveStatuses(loadStatuses().filter(function (x) { return x.id !== cur.id; }));
-      broadcastAllFriends('status:', { t: 'del', sid: cur.id });
+      if (!cur.localBlob) broadcastAllFriends('status:', { t: 'del', sid: cur.id });
       stViewState.list.splice(stViewState.idx, 1);
       if (!stViewState.list.length) closeStatusViewer();
       else { if (stViewState.idx >= stViewState.list.length) stViewState.idx = stViewState.list.length - 1; showStatusSlide(); }
@@ -4765,6 +4928,10 @@
       finishReel({ id: rid, from: me.code, name: me.name, pic: me.pic || '', video: url, caption: caption, ts: ts }, true, null);
       return;
     }
+    if (pickedReelFile.size > MAX_VIDEO_STORAGE_BYTES) {
+      $('reelCreateErr').textContent = t('videoTooLong');
+      return;
+    }
     if (pickedReelFile.size <= MAX_MEDIA_BYTES) {
       var reader = new FileReader();
       reader.onload = function () {
@@ -4777,7 +4944,10 @@
       };
       reader.readAsDataURL(pickedReelFile);
     } else {
-      finishReel({ id: rid, from: me.code, name: me.name, pic: me.pic || '', localBlob: true, caption: caption, ts: ts }, false, pickedReelFile);
+      saveLocalReelBlob(rid, pickedReelFile).then(function (ok) {
+        if (!ok) { $('reelCreateErr').textContent = t('storageFullErr'); return; }
+        finishReel({ id: rid, from: me.code, name: me.name, pic: me.pic || '', localBlob: true, caption: caption, ts: ts }, false, null);
+      });
     }
   });
 
@@ -5048,14 +5218,44 @@
     var file = this.files && this.files[0];
     this.value = '';
     if (!file || !current) return;
-    if (file.size > MAX_MEDIA_BYTES) { showMsg(t('videoTooLong')); return; }
-    var reader = new FileReader();
-    reader.onload = function () {
-      var url = reader.result;
-      if (!url || url.length > MAX_MEDIA_CHARS) { showMsg(t('videoTooLong')); return; }
-      sendText('video:' + url);
-    };
-    reader.readAsDataURL(file);
+    if (file.size > MAX_VIDEO_STORAGE_BYTES) { showMsg(t('videoTooLong')); return; }
+    function saveLocalChatVideo() {
+      var vidId = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      var target = current;
+      var ts = Date.now();
+      saveLocalReelBlob('chat_' + vidId, file).then(function (ok) {
+        if (!ok) { showMsg(t('storageFullErr')); return; }
+        var msgObj = { mid: vidId, from: me.code, senderName: me.name, text: 'localVideo:' + vidId, time: ts };
+        if (target.isGroup) {
+          var gm = loadGroupMsgs();
+          gm[target.id] = gm[target.id] || [];
+          gm[target.id].push(msgObj);
+          saveGroupMsgs(gm);
+          lastKey = '';
+          if (current && current.isGroup && current.id === target.id) renderMessages(gm[target.id], current);
+        } else {
+          var lv = loadLocalChatVids(target.code);
+          lv.push(msgObj);
+          saveLocalChatVids(target.code, lv);
+          lastKey = '';
+          if (current && !current.isGroup && current.code === target.code) loadMessages();
+        }
+      });
+    }
+    if (file.size <= MAX_MEDIA_BYTES) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var url = reader.result;
+        if (url && url.length <= MAX_MEDIA_CHARS) {
+          sendText('video:' + url);
+        } else {
+          saveLocalChatVideo();
+        }
+      };
+      reader.readAsDataURL(file);
+    } else {
+      saveLocalChatVideo();
+    }
   });
   on('attSticker', 'onclick', function () {
     closeSheets();
@@ -5339,6 +5539,30 @@
     if (fn) fn();
   });
   on('msgCancel', 'onclick', function () { msgOkFn = null; hideMsg(); });
+
+  /* Cross-tab instant sync on same browser */
+  window.addEventListener('storage', function (ev) {
+    if (!me || !ev.key || ev.key.indexOf('yobo') !== 0) return;
+    if (ev.key.indexOf('yoboStatuses_') === 0 || ev.key.indexOf('yoboStSeen_') === 0) {
+      renderStatusBar(); updateHeaderAvatar();
+      if (current && !current.isGroup) setChatHeader();
+    }
+    if (ev.key.indexOf('yoboGroups_') === 0) renderList();
+    if (ev.key.indexOf('yoboGrpMsgs_') === 0 && current && current.isGroup) {
+      lastKey = ''; renderMessages(loadGroupMsgs()[current.id] || [], current);
+    }
+    if (ev.key.indexOf('yoboSelfDms_') === 0 || ev.key.indexOf('yoboDelMe_') === 0 || ev.key.indexOf('yoboDelAll_') === 0 || ev.key.indexOf('yoboCleared_') === 0) {
+      lastKey = '';
+      if (current) {
+        if (current.isGroup) renderMessages(loadGroupMsgs()[current.id] || [], current);
+        else loadMessages();
+      }
+    }
+    if (ev.key.indexOf('yoboGames_') === 0) {
+      updateGamesBadge();
+      if ($('gamesPage').classList.contains('active')) renderGamesPage();
+    }
+  });
 
   /* ---------- start ---------- */
   applyLook();
