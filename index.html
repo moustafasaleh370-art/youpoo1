@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Yobo</title>
+<style>
+  :root { --bg:#e5ddd5; --panel:#fff; --text:#111; --sub:#777; --main:#075e54; --me:#dcf8c6; --bar:#f0f0f0; --line:#ccc; --fs:16px; }
+  body.dark { --bg:#0b141a; --panel:#1f2c34; --text:#e9edef; --sub:#8696a0; --main:#128c7e; --me:#005c4b; --bar:#202c33; --line:#37444d; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: Tahoma, Arial, sans-serif; background: var(--bg); color: var(--text); font-size: var(--fs); }
+  .screen { display: none; height: 100%; flex-direction: column; }
+  .screen.active { display: flex; }
+  #splash { background: #000; color: #fff; align-items: center; justify-content: center; text-align: center; }
+  #splash h1 { font-size: 64px; margin: 0; letter-spacing: 2px; }
+  #splash p { font-size: 16px; color: #bbb; margin-top: 12px; }
+  #welcome, #authScreen { align-items: center; justify-content: center; background: var(--panel); padding: 24px; gap: 14px; }
+  #welcome h2, #authScreen h2 { color: var(--main); margin: 0 0 8px; }
+  .big { width: 100%; max-width: 320px; background: var(--main); color: #fff; border: 0; border-radius: 24px; padding: 14px; font-size: 1.05em; cursor: pointer; }
+  .big.light { background: var(--panel); color: var(--main); border: 2px solid var(--main); }
+  .field { width: 100%; max-width: 320px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; font-size: 1em; outline: none; background: var(--panel); color: var(--text); }
+  .err { color: #e74c3c; font-size: .9em; min-height: 18px; text-align: center; }
+  .hint { color: var(--sub); font-size: .85em; max-width: 320px; text-align: center; }
+  .link { background: none; border: 0; color: var(--main); cursor: pointer; font-size: .9em; }
+  header { background: var(--main); color: #fff; padding: 12px 16px; font-size: 1.1em; font-weight: bold; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  header .tools { display: flex; gap: 8px; align-items: center; }
+  header button { background: transparent; color: #fff; border: 1px solid #fff; border-radius: 16px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+  .gear { background: transparent; border: 0; color: #fff; font-size: 24px; cursor: pointer; padding: 0 4px; line-height: 1; }
+  header button.gear { border: 0; padding: 0 4px; font-size: 22px; }
+  #authGear { position: fixed; top: 10px; right: 12px; z-index: 5; color: var(--main); display: none; }
+  .bellWrap { position: relative; display: inline-block; }
+  #badge { position: absolute; top: -6px; right: -6px; background: #e74c3c; color: #fff; border-radius: 10px; font-size: 11px; min-width: 18px; height: 18px; line-height: 18px; text-align: center; display: none; padding: 0 4px; }
+
+  /* Main app: sidebar + chat */
+  #app { display: none; height: 100%; }
+  #app.active { display: flex; }
+  #sidebar { display: flex; flex-direction: column; width: 100%; background: var(--panel); }
+  #chatPane { display: none; flex-direction: column; flex: 1; min-width: 0; background: var(--bg); }
+  #app.inChat #sidebar { display: none; }
+  #app.inChat #chatPane { display: flex; }
+  #chatList { flex: 1; overflow-y: auto; background: var(--panel); }
+  .chatItem { padding: 14px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .chatItem.active { background: var(--bar); font-weight: bold; }
+  .empty { padding: 30px; text-align: center; color: var(--sub); }
+  #noChat { display: none; flex: 1; align-items: center; justify-content: center; color: var(--sub); text-align: center; padding: 20px; }
+  #chatHead { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  #backList { display: inline-block; }
+  #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .msg { background: var(--panel); padding: 8px 12px; border-radius: 12px; max-width: 80%; word-wrap: break-word; box-shadow: 0 1px 1px rgba(0,0,0,.15); align-self: flex-start; }
+  .msg.me { background: var(--me); align-self: flex-end; }
+  .msg .time { color: var(--sub); font-size: .7em; display: block; text-align: right; margin-top: 2px; }
+  .msg audio { max-width: 220px; height: 36px; display: block; }
+  #sendForm { display: flex; gap: 8px; padding: 8px; background: var(--bar); align-items: center; }
+  #sendForm input { flex: 1; min-width: 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 24px; font-size: 1em; outline: none; background: var(--panel); color: var(--text); }
+  #sendForm button { background: var(--main); color: #fff; border: 0; border-radius: 24px; padding: 0 22px; font-size: 1em; cursor: pointer; height: 44px; }
+  #sendForm button#micBtn { width: 44px; padding: 0; font-size: 20px; }
+  #sendForm button#micBtn.rec { background: #e74c3c; }
+  .add { display: flex; gap: 6px; padding: 8px; background: var(--bar); }
+  .add input { flex: 1; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; font-size: .95em; background: var(--panel); color: var(--text); }
+  .add button { background: var(--main); color: #fff; border: 0; border-radius: 12px; padding: 0 14px; cursor: pointer; }
+
+  /* Wide screens: sidebar on the left, chat next to it */
+  @media (min-width: 800px) {
+    #app { direction: ltr; }
+    #sidebar { width: 340px; flex: none; border-right: 1px solid var(--line); }
+    #chatPane { display: flex; }
+    #app.inChat #sidebar { display: flex; }
+    #backList { display: none; }
+    #noChat { display: flex; }
+    #app.inChat #noChat { display: none; }
+    #chatHead { display: none; }
+    #app.inChat #chatHead { display: flex; }
+  }
+
+  /* Bottom sheets (settings + requests) */
+  #overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; z-index: 20; }
+  #overlay.open { display: block; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); color: var(--text); border-radius: 20px 20px 0 0; padding: 16px 20px 28px; transform: translateY(100%); transition: transform .25s ease; z-index: 21; max-width: 520px; margin: 0 auto; max-height: 80%; overflow-y: auto; }
+  .sheet.open { transform: translateY(0); }
+  .sheet .grip { width: 44px; height: 5px; background: var(--line); border-radius: 3px; margin: 0 auto 14px; }
+  .sheet h3 { margin: 0 0 12px; color: var(--main); }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); gap: 10px; }
+  .row:last-of-type { border-bottom: 0; }
+  .row .btns { display: flex; gap: 8px; }
+  .row button { background: var(--main); color: #fff; border: 0; border-radius: 16px; padding: 8px 16px; font-size: .95em; cursor: pointer; }
+  .row button.no { background: #c0392b; }
+  .closeSheet { width: 100%; margin-top: 12px; background: var(--bar); color: var(--text); border: 0; border-radius: 16px; padding: 12px; font-size: 1em; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<div id="splash" class="screen active">
+  <h1>Yobo</h1>
+  <p>from Youssef</p>
+</div>
+
+<button class="gear" id="authGear" data-open="settings" aria-label="Settings">&#9881;</button>
+
+<div id="welcome" class="screen">
+  <h2 data-t="welcome"></h2>
+  <button class="big" id="goLogin" data-t="login"></button>
+  <button class="big light" id="goSignup" data-t="signup"></button>
+</div>
+
+<div id="authScreen" class="screen">
+  <h2 id="authTitle"></h2>
+  <input class="field" id="nameInput" autocomplete="off">
+  <input class="field" id="codeInput" maxlength="6" autocomplete="off" style="direction:ltr;text-align:center;letter-spacing:3px;">
+  <div class="hint" id="authHint"></div>
+  <div class="err" id="authErr"></div>
+  <button class="big" id="authBtn"></button>
+  <button class="link" id="authBack" data-t="back"></button>
+</div>
+
+<div id="app">
+  <div id="sidebar">
+    <header>
+      <span id="hello"></span>
+      <span class="tools">
+        <span class="bellWrap">
+          <button class="gear" data-open="requests" aria-label="Requests">&#128276;</button>
+          <span id="badge">0</span>
+        </span>
+        <button class="gear" data-open="settings" aria-label="Settings">&#9881;</button>
+        <button id="logout" data-t="logout"></button>
+      </span>
+    </header>
+    <div id="chatList"></div>
+    <form class="add" id="addForm">
+      <input id="addName" autocomplete="off">
+      <input id="addCode" maxlength="6" autocomplete="off" style="direction:ltr;text-align:center;">
+      <button type="submit" data-t="add"></button>
+    </form>
+    <div class="err" id="addErr"></div>
+  </div>
+
+  <div id="chatPane">
+    <div id="noChat" data-t="pickChat"></div>
+    <div id="chatHead">
+      <header>
+        <span id="chatWith"></span>
+        <span class="tools">
+          <button id="backList" data-t="back"></button>
+        </span>
+      </header>
+      <div id="messages"></div>
+      <form id="sendForm">
+        <button type="button" id="micBtn" aria-label="Voice message">&#127908;</button>
+        <input id="text" autocomplete="off">
+        <button type="submit" data-t="send"></button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="overlay"></div>
+
+<div class="sheet" id="settingsSheet">
+  <div class="grip"></div>
+  <h3 data-t="settings"></h3>
+  <div class="row">
+    <span data-t="fontSize"></span>
+    <span class="btns">
+      <button data-act="fontDown">A-</button>
+      <button data-act="fontUp">A+</button>
+    </span>
+  </div>
+  <div class="row">
+    <span data-t="theme"></span>
+    <span class="btns">
+      <button data-act="theme" id="themeBtn"></button>
+    </span>
+  </div>
+  <div class="row">
+    <span data-t="language"></span>
+    <span class="btns">
+      <button data-act="lang" id="langBtn"></button>
+    </span>
+  </div>
+  <button class="closeSheet" data-t="close"></button>
+</div>
+
+<div class="sheet" id="requestsSheet">
+  <div class="grip"></div>
+  <h3 data-t="requests"></h3>
+  <div id="reqList"></div>
+  <button class="closeSheet" data-t="close"></button>
+</div>
+
+<script>
+  var URL_SCRIPT = 'https://script.google.com/macros/s/AKfycbzXvVNF3falCUZvBGhdmoM_43mPH_ueaa-CW0kl90sgSAJ7ndXteLCFUPx8JtFdA5PB/exec';
+  var MAX_VOICE_SECONDS = 30;
+
+  var T = {
+    en: {
+      welcome: 'Welcome to Yobo', login: 'Log in', signup: 'Sign up', back: 'Back', logout: 'Log out',
+      loginTitle: 'Log in', signupTitle: 'Create a new account', enter: 'Enter', create: 'Create account',
+      namePh: 'Enter your name', codePh: 'Code: 3 letters + 3 numbers',
+      hint: 'The code must be 3 English letters and 3 numbers, like abc123',
+      needName: 'Enter your name', badCode: 'The code must be 3 letters and 3 numbers',
+      wait: 'Please wait...', noConn: 'Cannot reach the server', problem: 'Something went wrong',
+      friendName: "Friend's name", friendCode: 'Their code', add: 'Add',
+      noFriends: 'No chats yet. Add someone with their name and code below.',
+      typeMsg: 'Type a message...', send: 'Send', addBad: 'Enter a valid name and code',
+      settings: 'Settings', fontSize: 'Font size', theme: 'Theme', language: 'Language', close: 'Close',
+      toDark: 'Dark', toLight: 'Light', toLang: 'عربي', pickChat: 'Pick a chat to start messaging',
+      requests: 'Friend requests', noReq: 'No requests right now', accept: 'Accept', decline: 'Decline',
+      sent: 'Request sent. Waiting for them to accept.', micDenied: 'Microphone not allowed',
+      voiceTooLong: 'Voice message is too long', recording: 'Recording... tap again to send'
+    },
+    ar: {
+      welcome: 'أهلاً بيك في يوبو', login: 'تسجيل الدخول', signup: 'إنشاء حساب', back: 'رجوع', logout: 'خروج',
+      loginTitle: 'تسجيل الدخول', signupTitle: 'إنشاء حساب جديد', enter: 'دخول', create: 'إنشاء الحساب',
+      namePh: 'اكتب اسمك', codePh: 'الكود: 3 حروف و3 أرقام',
+      hint: 'الكود لازم يكون 3 حروف إنجليزي و3 أرقام، مثل abc123',
+      needName: 'اكتب اسمك', badCode: 'الكود لازم 3 حروف و3 أرقام',
+      wait: 'استنى شوية...', noConn: 'مفيش اتصال بالسكريبت', problem: 'حصلت مشكلة',
+      friendName: 'اسم الشخص', friendCode: 'كوده', add: 'إضافة',
+      noFriends: 'لسه مفيش حد. ضيف حد بالاسم والكود من تحت.',
+      typeMsg: 'اكتب رسالة...', send: 'إرسال', addBad: 'اكتب الاسم والكود صح',
+      settings: 'الإعدادات', fontSize: 'حجم الخط', theme: 'الوضع', language: 'اللغة', close: 'إغلاق',
+      toDark: 'داكن', toLight: 'فاتح', toLang: 'English', pickChat: 'اختار شات عشان تبدأ',
+      requests: 'طلبات الصداقة', noReq: 'مفيش طلبات دلوقتي', accept: 'قبول', decline: 'رفض',
+      sent: 'الطلب اتبعت. مستني يوافق.', micDenied: 'الميكروفون مش مسموح',
+      voiceTooLong: 'الرسالة الصوتية طويلة', recording: 'بيسجل... دوس تاني للإرسال'
+    }
+  };
+
+  var lang = localStorage.getItem('yoboLang') || 'en';
+  var dark = localStorage.getItem('yoboDark') === '1';
+  var fs = parseInt(localStorage.getItem('yoboFs') || '16', 10);
+
+  var me = JSON.parse(localStorage.getItem('yoboMe') || 'null');
+  var current = null;
+  var lastKey = '';
+  var timer = null;
+  var reqTimer = null;
+  var mode = 'login';
+  var requests = [];
+
+  function $(id) { return document.getElementById(id); }
+  function t(k) { return T[lang][k]; }
+
+  function show(id) {
+    var all = document.querySelectorAll('.screen');
+    for (var i = 0; i < all.length; i++) all[i].classList.remove('active');
+    $('app').classList.remove('active');
+    if (id === 'app') { $('app').classList.add('active'); }
+    else { $(id).classList.add('active'); }
+    $('authGear').style.display = (id === 'welcome' || id === 'authScreen') ? 'block' : 'none';
+  }
+
+  function applyLook() {
+    document.body.classList.toggle('dark', dark);
+    document.documentElement.style.setProperty('--fs', fs + 'px');
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    var els = document.querySelectorAll('[data-t]');
+    for (var i = 0; i < els.length; i++) els[i].textContent = t(els[i].getAttribute('data-t'));
+    $('themeBtn').textContent = dark ? t('toLight') : t('toDark');
+    $('langBtn').textContent = t('toLang');
+    $('addName').placeholder = t('friendName');
+    $('addCode').placeholder = t('friendCode');
+    $('text').placeholder = t('typeMsg');
+    $('nameInput').placeholder = t('namePh');
+    $('codeInput').placeholder = t('codePh');
+    setAuthTexts();
+    if (me) { $('hello').textContent = 'Yobo - ' + me.name; renderList(); renderRequests(); }
+    if (current) { $('chatWith').textContent = current.name; lastKey = ''; loadMessages(); }
+  }
+
+  /* Sheets */
+  function closeSheets() {
+    $('overlay').classList.remove('open');
+    $('settingsSheet').classList.remove('open');
+    $('requestsSheet').classList.remove('open');
+  }
+  function openSheet(which) {
+    $('overlay').classList.add('open');
+    $(which + 'Sheet').classList.add('open');
+  }
+
+  var openers = document.querySelectorAll('[data-open]');
+  for (var g = 0; g < openers.length; g++) {
+    openers[g].onclick = function () {
+      var w = this.getAttribute('data-open');
+      openSheet(w);
+      if (w === 'requests') loadRequests();
+    };
+  }
+  $('overlay').onclick = closeSheets;
+  var closers = document.querySelectorAll('.closeSheet');
+  for (var c = 0; c < closers.length; c++) closers[c].onclick = closeSheets;
+
+  var toolButtons = document.querySelectorAll('[data-act]');
+  for (var i = 0; i < toolButtons.length; i++) {
+    toolButtons[i].onclick = function () {
+      var a = this.getAttribute('data-act');
+      if (a === 'fontUp') fs = Math.min(28, fs + 2);
+      if (a === 'fontDown') fs = Math.max(12, fs - 2);
+      if (a === 'theme') dark = !dark;
+      if (a === 'lang') lang = lang === 'en' ? 'ar' : 'en';
+      localStorage.setItem('yoboFs', fs);
+      localStorage.setItem('yoboDark', dark ? '1' : '0');
+      localStorage.setItem('yoboLang', lang);
+      applyLook();
+    };
+  }
+
+  function api(data) {
+    return fetch(URL_SCRIPT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(data)
+    }).then(function (r) { return r.json(); });
+  }
+
+  function validCode(c) { return /^[A-Za-z]{3}[0-9]{3}$/.test(c); }
+
+  function cleanTime(x) {
+    var d = new Date(x);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString(lang === 'ar' ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  /* Splash screen: 5 seconds */
+  applyLook();
+  setTimeout(function () {
+    if (me) { openList(); } else { show('welcome'); }
+  }, 5000);
+
+  $('goLogin').onclick = function () { openAuth('login'); };
+  $('goSignup').onclick = function () { openAuth('signup'); };
+  $('authBack').onclick = function () { show('welcome'); };
+
+  function setAuthTexts() {
+    $('authTitle').textContent = mode === 'login' ? t('loginTitle') : t('signupTitle');
+    $('authBtn').textContent = mode === 'login' ? t('enter') : t('create');
+    $('authHint').textContent = mode === 'signup' ? t('hint') : '';
+  }
+
+  function openAuth(m) {
+    mode = m;
+    setAuthTexts();
+    $('authErr').textContent = '';
+    $('nameInput').value = '';
+    $('codeInput').value = '';
+    show('authScreen');
+  }
+
+  $('authBtn').onclick = function () {
+    var name = $('nameInput').value.trim();
+    var code = $('codeInput').value.trim().toLowerCase();
+    if (!name) { $('authErr').textContent = t('needName'); return; }
+    if (!validCode(code)) { $('authErr').textContent = t('badCode'); return; }
+    $('authErr').textContent = t('wait');
+    api({ action: mode, name: name, code: code }).then(function (res) {
+      if (res.ok) {
+        me = { name: name, code: code, friends: res.friends || [] };
+        localStorage.setItem('yoboMe', JSON.stringify(me));
+        openList();
+      } else {
+        $('authErr').textContent = res.error || t('problem');
+      }
+    }).catch(function () { $('authErr').textContent = t('noConn'); });
+  };
+
+  function openList() {
+    clearInterval(timer);
+    current = null;
+    $('app').classList.remove('inChat');
+    $('hello').textContent = 'Yobo - ' + me.name;
+    renderList();
+    show('app');
+    refreshFriends();
+    loadRequests();
+    clearInterval(reqTimer);
+    reqTimer = setInterval(function () { loadRequests(); refreshFriends(); }, 6000);
+  }
+
+  function refreshFriends() {
+    api({ action: 'friends', code: me.code }).then(function (res) {
+      if (res.ok) {
+        me.friends = res.friends;
+        localStorage.setItem('yoboMe', JSON.stringify(me));
+        renderList();
+      }
+    }).catch(function () {});
+  }
+
+  function renderList() {
+    var box = $('chatList');
+    box.innerHTML = '';
+    if (!me || !me.friends || !me.friends.length) {
+      var e = document.createElement('div');
+      e.className = 'empty';
+      e.textContent = t('noFriends');
+      box.appendChild(e);
+      return;
+    }
+    me.friends.forEach(function (f) {
+      var d = document.createElement('div');
+      d.className = 'chatItem' + (current && current.code === f.code ? ' active' : '');
+      d.textContent = f.name;
+      d.onclick = function () { openChat(f); };
+      box.appendChild(d);
+    });
+  }
+
+  /* Friend requests */
+  function loadRequests() {
+    if (!me) return;
+    api({ action: 'requests', code: me.code }).then(function (res) {
+      if (res.ok) { requests = res.requests || []; renderRequests(); }
+    }).catch(function () {});
+  }
+
+  function renderRequests() {
+    var badge = $('badge');
+    badge.textContent = requests.length;
+    badge.style.display = requests.length ? 'block' : 'none';
+    var box = $('reqList');
+    box.innerHTML = '';
+    if (!requests.length) {
+      var e = document.createElement('div');
+      e.className = 'empty';
+      e.textContent = t('noReq');
+      box.appendChild(e);
+      return;
+    }
+    requests.forEach(function (r) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      var nm = document.createElement('span');
+      nm.textContent = r.name;
+      var btns = document.createElement('span');
+      btns.className = 'btns';
+      var yes = document.createElement('button');
+      yes.textContent = t('accept');
+      yes.onclick = function () { answerRequest(r, true); };
+      var no = document.createElement('button');
+      no.className = 'no';
+      no.textContent = t('decline');
+      no.onclick = function () { answerRequest(r, false); };
+      btns.append(yes, no);
+      row.append(nm, btns);
+      box.appendChild(row);
+    });
+  }
+
+  function answerRequest(r, accept) {
+    api({ action: 'answerRequest', code: me.code, fromCode: r.code, accept: accept }).then(function (res) {
+      if (res.ok) {
+        requests = res.requests || [];
+        if (res.friends) { me.friends = res.friends; localStorage.setItem('yoboMe', JSON.stringify(me)); }
+        renderRequests();
+        renderList();
+      }
+    }).catch(function () {});
+  }
+
+  $('addForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = $('addName').value.trim();
+    var code = $('addCode').value.trim().toLowerCase();
+    if (!name || !validCode(code)) { $('addErr').textContent = t('addBad'); return; }
+    $('addErr').textContent = t('wait');
+    api({ action: 'sendRequest', code: me.code, friendName: name, friendCode: code }).then(function (res) {
+      if (res.ok) {
+        $('addErr').textContent = t('sent');
+        $('addName').value = '';
+        $('addCode').value = '';
+      } else {
+        $('addErr').textContent = res.error || t('problem');
+      }
+    }).catch(function () { $('addErr').textContent = t('noConn'); });
+  });
+
+  $('logout').onclick = function () {
+    localStorage.removeItem('yoboMe');
+    me = null;
+    current = null;
+    clearInterval(timer);
+    clearInterval(reqTimer);
+    $('app').classList.remove('inChat');
+    show('welcome');
+  };
+
+  /* Chat */
+  function openChat(f) {
+    clearInterval(timer);
+    current = f;
+    lastKey = '';
+    $('chatWith').textContent = f.name;
+    $('messages').innerHTML = '';
+    $('app').classList.add('inChat');
+    renderList();
+    loadMessages();
+    timer = setInterval(loadMessages, 3000);
+  }
+
+  $('backList').onclick = function () { openList(); };
+
+  function loadMessages() {
+    if (!current) return;
+    api({ action: 'messages', code: me.code, withCode: current.code })
+      .then(function (res) { if (res.ok) renderMessages(res.messages); })
+      .catch(function () {});
+  }
+
+  function renderMessages(list) {
+    var key = JSON.stringify(list);
+    if (key === lastKey) return;
+    lastKey = key;
+    var box = $('messages');
+    var atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.innerHTML = '';
+    list.forEach(function (m) {
+      var div = document.createElement('div');
+      div.className = 'msg' + (m.from === me.code ? ' me' : '');
+      var body;
+      if (typeof m.text === 'string' && m.text.indexOf('voice:') === 0) {
+        body = document.createElement('audio');
+        body.controls = true;
+        body.src = m.text.slice(6);
+      } else {
+        body = document.createElement('span');
+        body.textContent = m.text;
+      }
+      var time = document.createElement('span');
+      time.className = 'time';
+      time.textContent = cleanTime(m.time);
+      div.append(body, time);
+      box.appendChild(div);
+    });
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+
+  function sendText(text) {
+    api({ action: 'send', from: me.code, to: current.code, text: text }).then(function (res) {
+      if (res && res.ok === false && res.error) alert(res.error);
+      loadMessages();
+    });
+  }
+
+  $('sendForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var input = $('text');
+    var text = input.value.trim();
+    if (!text || !current) return;
+    input.value = '';
+    sendText(text);
+  });
+
+  /* Voice messages */
+  var recorder = null;
+  var chunks = [];
+  var recStart = 0;
+  var recTimeout = null;
+
+  function stopRecording() {
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    clearTimeout(recTimeout);
+  }
+
+  $('micBtn').onclick = function () {
+    if (!current) return;
+    if (recorder && recorder.state === 'recording') { stopRecording(); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { alert(t('micDenied')); return; }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      chunks = [];
+      var opts = {};
+      if (window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+        opts = { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 16000 };
+      }
+      recorder = new MediaRecorder(stream, opts);
+      recorder.ondataavailable = function (ev) { if (ev.data.size) chunks.push(ev.data); };
+      recorder.onstop = function () {
+        stream.getTracks().forEach(function (tr) { tr.stop(); });
+        $('micBtn').classList.remove('rec');
+        $('text').placeholder = t('typeMsg');
+        var blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        var reader = new FileReader();
+        reader.onloadend = function () {
+          var dataUrl = reader.result;
+          if (dataUrl.length > 45000) { alert(t('voiceTooLong')); return; }
+          sendText('voice:' + dataUrl);
+        };
+        reader.readAsDataURL(blob);
+      };
+      recorder.start();
+      recStart = Date.now();
+      $('micBtn').classList.add('rec');
+      $('text').placeholder = t('recording');
+      recTimeout = setTimeout(stopRecording, MAX_VOICE_SECONDS * 1000);
+    }).catch(function () { alert(t('micDenied')); });
+  };
+</script>
+</body>
+</html>
