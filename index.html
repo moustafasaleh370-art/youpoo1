@@ -1885,11 +1885,11 @@
   function loadReelFollows() { try { return JSON.parse(localStorage.getItem('yoboReelFollows_' + (me ? me.code : '')) || '{}'); } catch (e) { return {}; } }
   function saveReelFollows(f) { try { localStorage.setItem('yoboReelFollows_' + (me ? me.code : ''), JSON.stringify(f)); } catch (e) {} }
 
-  function loadReelMirrored() {
-    try { return JSON.parse(localStorage.getItem('yoboReelMirrored_' + (me ? me.code : '')) || '{}'); } catch (e) { return {}; }
+  function loadReelSentTo() {
+    try { return JSON.parse(localStorage.getItem('yoboReelSentTo_' + (me ? me.code : '')) || '{}'); } catch (e) { return {}; }
   }
-  function saveReelMirrored(m) {
-    try { localStorage.setItem('yoboReelMirrored_' + (me ? me.code : ''), JSON.stringify(m)); } catch (e) {}
+  function saveReelSentTo(m) {
+    try { localStorage.setItem('yoboReelSentTo_' + (me ? me.code : ''), JSON.stringify(m)); } catch (e) {}
   }
 
   function broadcastAllFriends(prefix, obj, onProgress) {
@@ -1901,67 +1901,126 @@
   }
 
   var reelSyncBusy = false;
-  function syncMyReelsToSelf() {
-    if (!me || reelSyncBusy) return;
+  var reelSyncQueue = [];
+  var chLastFetch = {};
+  var chLastReq = {};
+
+  function getMyReelPayload(r) {
+    if (!r || !r.id) return Promise.resolve({ skip: 'invalid' });
+    if (r.video) {
+      var pStr = JSON.stringify({ t: 'post', r: r });
+      if (('reel:' + pStr).length > MAX_MEDIA_CHARS + 5000) return Promise.resolve({ skip: 'local' });
+      return Promise.resolve({ payloadStr: pStr });
+    }
+    if (r.localBlob) {
+      return getLocalReelBlob(r.id).then(function (blob) {
+        if (!blob) return { skip: 'missing' };
+        if (blob.size > MAX_MEDIA_BYTES) return { skip: 'local' };
+        return new Promise(function (resolve) {
+          var reader = new FileReader();
+          reader.onload = function () {
+            var dataUrl = reader.result;
+            if (typeof dataUrl !== 'string' || dataUrl.length > MAX_MEDIA_CHARS) {
+              resolve({ skip: 'local' }); return;
+            }
+            var copy = Object.assign({}, r, { video: dataUrl, localBlob: false });
+            var pStr = JSON.stringify({ t: 'post', r: copy });
+            resolve({ payloadStr: pStr });
+          };
+          reader.onerror = function () { resolve({ skip: 'error' }); };
+          reader.readAsDataURL(blob);
+        });
+      }).catch(function () { return { skip: 'error' }; });
+    }
+    return Promise.resolve({ skip: 'missing' });
+  }
+
+  function syncMyReelsToAll(targetCode, reqTs) {
+    if (!me) return;
+    if (reelSyncBusy) {
+      if (targetCode) reelSyncQueue.push({ code: targetCode, reqTs: reqTs || 0 });
+      return;
+    }
     var myCode = String(me.code || '').trim().toLowerCase();
+    var targetSet = {};
+    if (targetCode) {
+      var tc = String(targetCode).trim().toLowerCase();
+      if (tc) targetSet[tc] = true;
+    } else {
+      targetSet[myCode] = true;
+      (me.friends || []).forEach(function (f) {
+        var fc = String((f && f.code) || '').trim().toLowerCase();
+        if (fc) targetSet[fc] = true;
+      });
+    }
+    var targets = Object.keys(targetSet);
+    if (!targets.length) return;
+
     var deleted = loadDeletedReels();
-    var mirrored = loadReelMirrored();
-    var pending = loadReels().filter(function (r) {
-      return r && r.id && !deleted[r.id] && !mirrored[r.id] && String(r.from || '').trim().toLowerCase() === myCode;
-    });
-    if (!pending.length) return;
-    reelSyncBusy = true;
-    var chain = Promise.resolve();
-    pending.forEach(function (r) {
-      chain = chain.then(function () {
-        if (!me || String(me.code || '').trim().toLowerCase() !== myCode) return;
-        var curMir = loadReelMirrored();
-        if (curMir[r.id]) return;
-        if (r.video) {
-          var payloadStr = JSON.stringify({ t: 'post', r: r });
-          if (('reel:' + payloadStr).length > MAX_MEDIA_CHARS + 5000) {
-            curMir[r.id] = 'local'; saveReelMirrored(curMir); return;
-          }
-          return sendChunkedRaw(me.code, 'reel', payloadStr).then(function (res) {
-            if (res && res.ok !== false) {
-              var m2 = loadReelMirrored(); m2[r.id] = 1; saveReelMirrored(m2);
-            }
-          }).catch(function () {});
-        }
-        if (r.localBlob) {
-          return getLocalReelBlob(r.id).then(function (blob) {
-            if (!blob) {
-              var mMiss = loadReelMirrored(); mMiss[r.id] = 'missing'; saveReelMirrored(mMiss); return;
-            }
-            if (blob.size > MAX_MEDIA_BYTES) {
-              var mLoc = loadReelMirrored(); mLoc[r.id] = 'local'; saveReelMirrored(mLoc); return;
-            }
-            return new Promise(function (resolve) {
-              var reader = new FileReader();
-              reader.onload = function () {
-                var dataUrl = reader.result;
-                if (typeof dataUrl !== 'string' || dataUrl.length > MAX_MEDIA_CHARS) {
-                  var mBig = loadReelMirrored(); mBig[r.id] = 'local'; saveReelMirrored(mBig);
-                  resolve(); return;
-                }
-                var copy = Object.assign({}, r, { video: dataUrl, localBlob: false });
-                var pStr = JSON.stringify({ t: 'post', r: copy });
-                sendChunkedRaw(me.code, 'reel', pStr).then(function (res) {
-                  if (res && res.ok !== false) {
-                    var mOk = loadReelMirrored(); mOk[r.id] = 1; saveReelMirrored(mOk);
-                  }
-                  resolve();
-                }).catch(function () { resolve(); });
-              };
-              reader.onerror = function () { resolve(); };
-              reader.readAsDataURL(blob);
-            });
-          }).catch(function () {});
-        }
+    var sentTo = loadReelSentTo();
+    var myReels = loadReels().filter(function (r) {
+      if (!r || !r.id || deleted[r.id]) return false;
+      if (String(r.from || '').trim().toLowerCase() !== myCode) return false;
+      var entry = sentTo[r.id] || {};
+      if (entry._localOnly) return false;
+      return targets.some(function (tCode) {
+        var last = entry[tCode] || 0;
+        return reqTs ? (reqTs > last) : !last;
       });
     });
-    chain.then(function () { reelSyncBusy = false; }).catch(function () { reelSyncBusy = false; });
+    if (!myReels.length) return;
+
+    reelSyncBusy = true;
+    var chain = Promise.resolve();
+    myReels.forEach(function (r) {
+      chain = chain.then(function () {
+        if (!me || String(me.code || '').trim().toLowerCase() !== myCode) return;
+        var curSent = loadReelSentTo();
+        var entry = curSent[r.id] || {};
+        if (entry._localOnly) return;
+        var needed = targets.filter(function (tCode) {
+          var last = entry[tCode] || 0;
+          return reqTs ? (reqTs > last) : !last;
+        });
+        if (!needed.length) return;
+        return getMyReelPayload(r).then(function (prep) {
+          if (prep.skip) {
+            if (prep.skip === 'local' || prep.skip === 'missing') {
+              var sSkip = loadReelSentTo();
+              sSkip[r.id] = sSkip[r.id] || {};
+              sSkip[r.id]._localOnly = 1;
+              saveReelSentTo(sSkip);
+            }
+            return;
+          }
+          var pChain = Promise.resolve();
+          needed.forEach(function (tCode) {
+            pChain = pChain.then(function () {
+              return sendChunkedRaw(tCode, 'reel', prep.payloadStr).then(function (res) {
+                if (res && res.ok !== false) {
+                  var sOk = loadReelSentTo();
+                  sOk[r.id] = sOk[r.id] || {};
+                  sOk[r.id][tCode] = Date.now();
+                  saveReelSentTo(sOk);
+                }
+              }).catch(function () {});
+            });
+          });
+          return pChain;
+        });
+      });
+    });
+    chain.then(finish).catch(finish);
+    function finish() {
+      reelSyncBusy = false;
+      if (reelSyncQueue.length) {
+        var next = reelSyncQueue.shift();
+        syncMyReelsToAll(next.code, next.reqTs);
+      }
+    }
   }
+
+  function syncMyReelsToSelf() { syncMyReelsToAll(); }
 
   function ingestReelSignals(list) {
     if (!me || !list || !list.length) return;
@@ -1970,7 +2029,8 @@
     var reels = loadReels(), deleted = loadDeletedReels(), likes = loadReelLikes(), follows = loadReelFollows();
     var rChanged = false, dChanged = false, lChanged = false, fChanged = false;
     var toCacheBlobs = [];
-    var mirrored = loadReelMirrored(), mChanged = false;
+    var sentTo = loadReelSentTo(), sChanged = false;
+    var reqFrom = {};
     var myCode = String(me.code || '').trim().toLowerCase();
 
     all.forEach(function (m) {
@@ -1979,8 +2039,11 @@
       if (!data || !data.t) return;
 
       if (data.t === 'post' && data.r && data.r.id) {
-        if (String(data.r.from || '').trim().toLowerCase() === myCode && !mirrored[data.r.id] && String(m.to || '').trim().toLowerCase() === myCode) {
-          mirrored[data.r.id] = 1; mChanged = true;
+        var rFromLc = String(data.r.from || '').trim().toLowerCase();
+        var mToLc = String(m.to || '').trim().toLowerCase();
+        if (rFromLc === myCode && mToLc) {
+          sentTo[data.r.id] = sentTo[data.r.id] || {};
+          if (!sentTo[data.r.id][mToLc]) { sentTo[data.r.id][mToLc] = Date.now(); sChanged = true; }
         }
         if (deleted[data.r.id]) return;
         if (!reels.some(function (x) { return x.id === data.r.id; })) {
@@ -1992,6 +2055,10 @@
           reels.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
           rChanged = true;
         }
+      } else if (data.t === 'req') {
+        var whoReq = String(data.from || m.from || '').trim().toLowerCase();
+        var rTs = Number(data.ts) || 0;
+        if (whoReq && whoReq !== myCode && rTs > (reqFrom[whoReq] || 0)) reqFrom[whoReq] = rTs;
       } else if (data.t === 'del' && data.rid) {
         if (!deleted[data.rid]) { deleted[data.rid] = true; dChanged = true; }
         var filtered = reels.filter(function (x) { return x.id !== data.rid; });
@@ -2001,13 +2068,14 @@
         if (data.on && !likes[data.rid][data.who]) { likes[data.rid][data.who] = 1; lChanged = true; }
         else if (!data.on && likes[data.rid][data.who]) { delete likes[data.rid][data.who]; lChanged = true; }
       } else if (data.t === 'follow' && data.target && data.who) {
-        follows[data.target] = follows[data.target] || {};
-        if (data.on && !follows[data.target][data.who]) { follows[data.target][data.who] = 1; fChanged = true; }
-        else if (!data.on && follows[data.target][data.who]) { delete follows[data.target][data.who]; fChanged = true; }
+        var tLc = String(data.target).trim().toLowerCase();
+        follows[tLc] = follows[tLc] || {};
+        if (data.on && !follows[tLc][data.who]) { follows[tLc][data.who] = 1; fChanged = true; }
+        else if (!data.on && follows[tLc][data.who]) { delete follows[tLc][data.who]; fChanged = true; }
       }
     });
 
-    if (mChanged) saveReelMirrored(mirrored);
+    if (sChanged) saveReelSentTo(sentTo);
     if (dChanged) saveDeletedReels(deleted);
     if (rChanged) saveReels(reels);
     if (lChanged) saveReelLikes(likes);
@@ -2030,23 +2098,29 @@
         });
       });
     }
+    Object.keys(reqFrom).forEach(function (peerLc) {
+      syncMyReelsToAll(peerLc, reqFrom[peerLc]);
+    });
     if ((rChanged || dChanged) && $('reelsPage').classList.contains('active')) renderReels();
-    if ((rChanged || dChanged || lChanged || fChanged) && $('channelPage').classList.contains('active') && activeChannelCode) openChannelPage(activeChannelCode);
+    if ((rChanged || dChanged || lChanged || fChanged) && $('channelPage').classList.contains('active') && activeChannelCode) openChannelPage(activeChannelCode, true);
   }
 
-  function openChannelPage(code) {
+  function openChannelPage(code, fromIngest) {
     if (!me || !code) return;
-    activeChannelCode = code;
-    var isMe = code === me.code;
-    var disp = isMe ? me.name : memberDisplayName(code);
-    var pic = isMe ? (me.pic || '') : memberPic(code);
-    var allReels = loadReels().filter(function (r) { return r.from === code; });
+    var codeLc = String(code).trim().toLowerCase();
+    var myLc = String(me.code || '').trim().toLowerCase();
+    activeChannelCode = codeLc;
+    var isMe = codeLc === myLc;
+    var disp = isMe ? me.name : memberDisplayName(codeLc);
+    var pic = isMe ? (me.pic || '') : memberPic(codeLc);
+    var allReels = loadReels().filter(function (r) { return String(r.from || '').trim().toLowerCase() === codeLc; });
     var likes = loadReelLikes(), totalLikes = 0;
     allReels.forEach(function (r) { totalLikes += Object.keys(likes[r.id] || {}).length; });
-    var follows = loadReelFollows()[code] || {}, amFollowing = !!follows[me.code];
-    $('chTitle').textContent = disp; $('chName').textContent = disp; $('chCode').textContent = '#' + code;
+    var allFollows = loadReelFollows();
+    var follows = allFollows[codeLc] || allFollows[code] || {}, amFollowing = !!follows[me.code];
+    $('chTitle').textContent = disp; $('chName').textContent = disp; $('chCode').textContent = '#' + codeLc;
     var aw = $('chAvatarWrap'); aw.innerHTML = '';
-    aw.appendChild(makeAvatarWithStatus(disp, pic, code, true, false, true));
+    aw.appendChild(makeAvatarWithStatus(disp, pic, codeLc, true, false, true));
     $('chStatFollowers').textContent = Object.keys(follows).length;
     $('chStatLikes').textContent = totalLikes;
     $('chStatVideos').textContent = allReels.length;
@@ -2074,6 +2148,31 @@
       });
     }
     $('channelPage').classList.add('active');
+    if (!fromIngest) {
+      var now = Date.now();
+      if (isMe) {
+        checkIncomingAll();
+        syncMyReelsToAll();
+      } else {
+        if (!chLastFetch[codeLc] || now - chLastFetch[codeLc] > 4000) {
+          chLastFetch[codeLc] = now;
+          api({ action: 'messages', code: me.code, withCode: codeLc }).then(function (res) {
+            if (res && res.ok && res.messages) {
+              ingestSelfSyncSignals(res.messages);
+              ingestGroupSignals(res.messages);
+              ingestReelSignals(res.messages);
+              ingestStatusSignals(res.messages);
+              ingestDeleteSignals(res.messages);
+              ingestGameSignals(res.messages);
+            }
+          }).catch(function () {});
+        }
+        if (!chLastReq[codeLc] || now - chLastReq[codeLc] > 30000) {
+          chLastReq[codeLc] = now;
+          api({ action: 'send', from: me.code, to: codeLc, text: 'reel:' + JSON.stringify({ t: 'req', from: me.code, ts: now }) }).catch(function () {});
+        }
+      }
+    }
   }
 
   function clearReelBlobs() {
@@ -4257,6 +4356,7 @@
         localStorage.setItem('yoboMe', JSON.stringify(me));
         renderStatusBar();
         renderList();
+        syncMyReelsToAll();
       }
     }).catch(function () {});
   }
@@ -5009,12 +5109,19 @@
       saveReels(list);
       function done() {
         if (shouldBroadcast) {
-          var mPre = loadReelMirrored(); mPre[rid] = 1; saveReelMirrored(mPre);
+          var sPre = loadReelSentTo(), nowTs = Date.now();
+          sPre[rid] = sPre[rid] || {};
+          sPre[rid][String(me.code || '').trim().toLowerCase()] = nowTs;
+          (me.friends || []).forEach(function (f) {
+            var fc = String((f && f.code) || '').trim().toLowerCase();
+            if (fc) sPre[rid][fc] = nowTs;
+          });
+          saveReelSentTo(sPre);
           broadcastAllFriends('reel:', { t: 'post', r: reelObj }, showUploadBar);
         }
         closeSheets();
         renderReels();
-        if ($('channelPage').classList.contains('active') && activeChannelCode) openChannelPage(activeChannelCode);
+        if ($('channelPage').classList.contains('active') && activeChannelCode) openChannelPage(activeChannelCode, true);
       }
       if (blobToSave) {
         saveLocalReelBlob(rid, blobToSave).then(done);
